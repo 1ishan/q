@@ -78,9 +78,14 @@
                     <div id="sync-section" class="hidden mt-4 pt-4 border-t">
                         <div class="flex justify-between items-center mb-2">
                             <span class="text-sm font-medium text-gray-700">Data Synchronization</span>
-                            <button id="manual-sync-btn" class="bg-green-500 text-white px-3 py-1 text-sm rounded hover:bg-green-600">
-                                Sync Now
-                            </button>
+                            <div class="space-x-2">
+                                <button id="manual-sync-btn" class="bg-green-500 text-white px-3 py-1 text-sm rounded hover:bg-green-600">
+                                    Sync Now
+                                </button>
+                                <button id="pull-data-btn" class="bg-blue-500 text-white px-3 py-1 text-sm rounded hover:bg-blue-600">
+                                    Pull from Supabase
+                                </button>
+                            </div>
                         </div>
                         <div id="sync-status" class="text-xs text-gray-500"></div>
                     </div>
@@ -144,6 +149,10 @@
                 
                 document.getElementById('manual-sync-btn')?.addEventListener('click', () => {
                     this.performSync();
+                });
+                
+                document.getElementById('pull-data-btn')?.addEventListener('click', () => {
+                    this.pullFromSupabase();
                 });
             }
             
@@ -244,6 +253,64 @@
                     syncBtn.textContent = 'Sync Now';
                 }
             }
+
+            async pullFromSupabase() {
+                const syncStatus = document.getElementById('sync-status');
+                const pullBtn = document.getElementById('pull-data-btn');
+                
+                try {
+                    if (!supabaseService.isInitialized) {
+                        throw new Error('Supabase not configured');
+                    }
+                    
+                    pullBtn.disabled = true;
+                    pullBtn.textContent = 'Pulling...';
+                    syncStatus.innerHTML = 'Pulling data from Supabase...';
+                    
+                    let totalPulled = 0;
+                    
+                    // Pull data from each table
+                    const entityTypes = ['courses', 'questions', 'tests', 'test_results'];
+                    
+                    for (const entityType of entityTypes) {
+                        const { data, error } = await supabaseService.client
+                            .from(entityType)
+                            .select('*');
+                            
+                        if (error) {
+                            throw new Error(`Failed to pull ${entityType}: ${error.message}`);
+                        }
+                        
+                        if (data && data.length > 0) {
+                            // Convert drawing questions back to local format
+                            if (entityType === 'questions') {
+                                data.forEach(question => {
+                                    if (question.type === 'essay' && question.question_data?.is_drawing) {
+                                        question.type = 'drawing';
+                                        delete question.question_data.is_drawing;
+                                    }
+                                });
+                            }
+                            
+                            // Update local storage
+                            dataStore.data[entityType] = data;
+                            totalPulled += data.length;
+                        }
+                    }
+                    
+                    // Save updated data
+                    dataStore.save();
+                    
+                    syncStatus.innerHTML = `✅ Pull complete: ${totalPulled} items loaded from Supabase`;
+                    
+                } catch (error) {
+                    console.error('Pull failed:', error);
+                    syncStatus.innerHTML = `❌ Pull failed: ${error.message}`;
+                } finally {
+                    pullBtn.disabled = false;
+                    pullBtn.textContent = 'Pull from Supabase';
+                }
+            }
             
             async syncEntityType(entityType) {
                 try {
@@ -252,12 +319,6 @@
                     let errors = 0;
                     
                     for (const entity of localEntities) {
-                        // Skip test results with drawing data - too large for Supabase
-                        if (entityType === 'test_results') {
-                            console.log(`Skipping test result ${entity.id} - contains large drawing data`);
-                            continue;
-                        }
-                        
                         try {
                             let entityToSync = entity;
                             
