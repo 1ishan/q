@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Questionnaire App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    minHeight: {
+                        '44': '44px'
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <div id="app" class="container mx-auto px-4 py-8">
+        <header class="text-center mb-8">
+            <h1 class="text-3xl font-bold text-gray-800 mb-4">Questionnaire App</h1>
+            <p class="text-gray-600 mb-6">Choose your role to get started</p>
+        </header>
+        
+        <div class="max-w-md mx-auto space-y-4">
+            <a href="teacher.html" 
+               class="block w-full min-h-44 px-6 py-4 bg-blue-500 text-white text-lg font-semibold rounded-lg text-center hover:bg-blue-600 transition-colors">
+                Teacher Interface
+                <div class="text-sm font-normal mt-1">Manage courses, questions, and tests</div>
+            </a>
+            
+            <a href="student.html" 
+               class="block w-full min-h-44 px-6 py-4 bg-green-500 text-white text-lg font-semibold rounded-lg text-center hover:bg-green-600 transition-colors">
+                Student Interface
+                <div class="text-sm font-normal mt-1">Take tests and view results</div>
+            </a>
+        </div>
+        
+        <!-- Supabase Configuration Section -->
+        <div class="mt-8 max-w-md mx-auto">
+            <button id="config-toggle" class="w-full px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors">
+                ⚙️ Configure Supabase Connection
+            </button>
+            
+            <div id="config-section" class="hidden mt-4 p-4 bg-white rounded-lg shadow border">
+                <h3 class="text-lg font-semibold text-gray-800 mb-4">Supabase Configuration</h3>
+                <div class="space-y-4">
+                    <div>
+                        <label for="supabase-url" class="block text-sm font-medium text-gray-700 mb-2">
+                            Supabase URL
+                        </label>
+                        <input type="url" id="supabase-url" 
+                               class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                               placeholder="https://your-project.supabase.co">
+                    </div>
+                    <div>
+                        <label for="supabase-key" class="block text-sm font-medium text-gray-700 mb-2">
+                            Supabase Anon Key
+                        </label>
+                        <input type="text" id="supabase-key" 
+                               class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                               placeholder="eyJ...">
+                    </div>
+                    <div class="flex space-x-2">
+                        <button id="save-config-btn" class="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">
+                            Save & Test Connection
+                        </button>
+                        <button id="clear-config-btn" class="bg-gray-500 text-white px-4 py-2 rounded hover:bg-gray-600">
+                            Clear
+                        </button>
+                    </div>
+                    <div id="connection-status" class="text-sm"></div>
+                    
+                    <!-- Manual Sync Section -->
+                    <div id="sync-section" class="hidden mt-4 pt-4 border-t">
+                        <div class="flex justify-between items-center mb-2">
+                            <span class="text-sm font-medium text-gray-700">Data Synchronization</span>
+                            <button id="manual-sync-btn" class="bg-green-500 text-white px-3 py-1 text-sm rounded hover:bg-green-600">
+                                Sync Now
+                            </button>
+                        </div>
+                        <div id="sync-status" class="text-xs text-gray-500"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="mt-8 text-center">
+            <div id="sync-status" class="text-sm text-gray-500"></div>
+        </div>
+    </div>
+
+    <script type="module" src="js/config.js"></script>
+    <script type="module" src="js/utils/helpers.js"></script>
+    <script type="module" src="js/services/DataStore.js"></script>
+    <script type="module" src="js/services/ErrorHandler.js"></script>
+    <script type="module" src="js/app.js"></script>
+    
+    <script type="module">
+        import { dataStore } from './js/services/DataStore.js';
+        import { supabaseService } from './js/services/SupabaseService.js';
+        
+        // Configuration UI controller
+        class ConfigController {
+            constructor() {
+                this.init();
+            }
+            
+            init() {
+                this.loadCurrentConfig();
+                this.setupEventListeners();
+            }
+            
+            loadCurrentConfig() {
+                const config = dataStore.getSetting('supabaseConfig');
+                if (config) {
+                    document.getElementById('supabase-url').value = config.url || '';
+                    document.getElementById('supabase-key').value = config.anonKey || '';
+                    
+                    // Show sync section if config exists
+                    if (config.url && config.anonKey) {
+                        document.getElementById('sync-section').classList.remove('hidden');
+                        this.updateSyncStatus();
+                    }
+                }
+            }
+            
+            setupEventListeners() {
+                document.getElementById('config-toggle').addEventListener('click', () => {
+                    const section = document.getElementById('config-section');
+                    section.classList.toggle('hidden');
+                });
+                
+                document.getElementById('save-config-btn').addEventListener('click', () => {
+                    this.saveConfig();
+                });
+                
+                document.getElementById('clear-config-btn').addEventListener('click', () => {
+                    this.clearConfig();
+                });
+                
+                document.getElementById('manual-sync-btn')?.addEventListener('click', () => {
+                    this.performSync();
+                });
+            }
+            
+            async saveConfig() {
+                const url = document.getElementById('supabase-url').value.trim();
+                const key = document.getElementById('supabase-key').value.trim();
+                const status = document.getElementById('connection-status');
+                
+                if (!url || !key) {
+                    status.innerHTML = '<span class="text-red-600">Please fill in both URL and key</span>';
+                    return;
+                }
+                
+                status.innerHTML = '<span class="text-blue-600">Testing connection...</span>';
+                
+                try {
+                    // Save config
+                    console.log('Saving config:', { url, anonKey: key });
+                    dataStore.setSetting('supabaseConfig', { url, anonKey: key });
+                    
+                    // Verify it was saved
+                    const savedConfig = dataStore.getSetting('supabaseConfig');
+                    console.log('Config after save:', savedConfig);
+                    
+                    // Test connection with the config we just created
+                    const isConnected = await supabaseService.testConnection({ url, anonKey: key });
+                    
+                    if (isConnected) {
+                        status.innerHTML = '<span class="text-green-600">✅ Connection successful!</span>';
+                        document.getElementById('sync-section').classList.remove('hidden');
+                        this.updateSyncStatus();
+                    } else {
+                        status.innerHTML = '<span class="text-red-600">❌ Connection failed. Check your credentials.</span>';
+                        document.getElementById('sync-section').classList.add('hidden');
+                    }
+                } catch (error) {
+                    status.innerHTML = '<span class="text-red-600">❌ Error: ' + error.message + '</span>';
+                }
+            }
+            
+            clearConfig() {
+                document.getElementById('supabase-url').value = '';
+                document.getElementById('supabase-key').value = '';
+                document.getElementById('connection-status').innerHTML = '';
+                document.getElementById('sync-section').classList.add('hidden');
+                dataStore.removeSetting('supabaseConfig');
+            }
+            
+            updateSyncStatus() {
+                const stats = dataStore.getStats();
+                const syncStatus = document.getElementById('sync-status');
+                if (syncStatus) {
+                    syncStatus.innerHTML = `Local data: ${stats.courses} courses, ${stats.questions} questions, ${stats.tests} tests, ${stats.results} results`;
+                }
+            }
+            
+            async performSync() {
+                const syncBtn = document.getElementById('manual-sync-btn');
+                const syncStatus = document.getElementById('sync-status');
+                
+                syncBtn.disabled = true;
+                syncBtn.textContent = 'Syncing...';
+                syncStatus.innerHTML = 'Initializing Supabase client...';
+                
+                try {
+                    // Initialize Supabase client
+                    const initialized = await supabaseService.initializeClient();
+                    console.log('Client initialization result:', initialized);
+                    console.log('Client exists:', !!supabaseService.client);
+                    console.log('Is initialized:', supabaseService.isInitialized);
+                    
+                    if (!initialized || !supabaseService.client) {
+                        throw new Error('Failed to initialize Supabase client');
+                    }
+                    
+                    syncStatus.innerHTML = 'Synchronizing data...';
+                    
+                    // Sync in correct order to avoid foreign key violations
+                    const results = [];
+                    results.push(await this.syncEntityType('courses'));
+                    results.push(await this.syncEntityType('questions')); 
+                    results.push(await this.syncEntityType('tests'));
+                    results.push(await this.syncEntityType('test_results'));
+                    
+                    const totalSynced = results.reduce((sum, result) => sum + result.synced, 0);
+                    const totalErrors = results.reduce((sum, result) => sum + result.errors, 0);
+                    
+                    if (totalErrors === 0) {
+                        syncStatus.innerHTML = `✅ Sync complete: ${totalSynced} items synced`;
+                    } else {
+                        syncStatus.innerHTML = `⚠️ Sync complete: ${totalSynced} synced, ${totalErrors} errors`;
+                    }
+                } catch (error) {
+                    console.error('Sync error:', error);
+                    syncStatus.innerHTML = `❌ Sync failed: ${error.message}`;
+                } finally {
+                    syncBtn.disabled = false;
+                    syncBtn.textContent = 'Sync Now';
+                }
+            }
+            
+            async syncEntityType(entityType) {
+                try {
+                    const localEntities = dataStore.getEntities(entityType);
+                    let synced = 0;
+                    let errors = 0;
+                    
+                    for (const entity of localEntities) {
+                        // Skip test results with drawing data - too large for Supabase
+                        if (entityType === 'test_results') {
+                            console.log(`Skipping test result ${entity.id} - contains large drawing data`);
+                            continue;
+                        }
+                        
+                        try {
+                            let entityToSync = entity;
+                            
+                            // Convert drawing questions to essay type for Supabase compatibility
+                            if (entityType === 'questions' && entity.type === 'drawing') {
+                                entityToSync = {
+                                    ...entity,
+                                    type: 'essay',
+                                    question_data: {
+                                        ...entity.question_data,
+                                        is_drawing: true // Flag to identify as drawing question
+                                    }
+                                };
+                            }
+                            
+                            // Convert test result status for Supabase compatibility
+                            if (entityType === 'test_results' && entity.status) {
+                                console.log('Original test result status:', entity.status);
+                                
+                                const statusMap = {
+                                    'completed': 'complete',
+                                    'scored': 'complete', 
+                                    'pending': 'pending',
+                                    'in_progress': 'pending',
+                                    'submitted': 'complete'
+                                };
+                                
+                                const mappedStatus = statusMap[entity.status] || 'pending';
+                                console.log('Mapped status:', mappedStatus);
+                                
+                                entityToSync = {
+                                    ...entity,
+                                    status: mappedStatus
+                                };
+                            }
+                            // Use client directly instead of going through insert method
+                            if (!supabaseService.client) {
+                                throw new Error('Supabase client not initialized');
+                            }
+                            
+                            // Use upsert to handle duplicates
+                            const { data, error } = await supabaseService.client
+                                .from(entityType)
+                                .upsert(entityToSync, { onConflict: 'id' });
+                                
+                            if (error) {
+                                throw new Error(error.message);
+                            }
+                            
+                            synced++;
+                        } catch (error) {
+                            console.error(`Failed to sync ${entityType}/${entity.id}:`, error);
+                            errors++;
+                        }
+                    }
+                    
+                    return { synced, errors };
+                } catch (error) {
+                    console.error(`Failed to sync ${entityType}:`, error);
+                    return { synced: 0, errors: 1 };
+                }
+            }
+        }
+        
+        // Initialize when DOM is loaded
+        document.addEventListener('DOMContentLoaded', () => {
+            new ConfigController();
+        });
+    </script>
+</body>
+</html>

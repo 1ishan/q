@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Take Test - Questionnaire App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="container mx-auto px-4 py-8">
+        <!-- Header -->
+        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+            <div class="flex justify-between items-center">
+                <div>
+                    <h1 class="text-2xl font-bold text-gray-800">Take Test</h1>
+                    <p id="test-info" class="text-gray-600 mt-1">Loading test...</p>
+                </div>
+                <div class="text-right">
+                    <div id="timer" class="text-lg font-semibold text-blue-600"></div>
+                    <div class="text-sm text-gray-500">Student: <span id="student-name"></span></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Test Content -->
+        <div id="test-container" class="bg-white rounded-lg shadow-md p-6">
+            <div id="loading" class="text-center py-8">
+                <div class="text-gray-500">Loading test...</div>
+            </div>
+            
+            <div id="test-content" class="hidden">
+                <!-- Question Navigation -->
+                <div class="mb-6 p-4 bg-gray-50 rounded-lg">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-sm font-medium text-gray-700">Progress</span>
+                        <span id="progress-text" class="text-sm text-gray-600">Question 1 of 10</span>
+                    </div>
+                    <div class="w-full bg-gray-200 rounded-full h-2">
+                        <div id="progress-bar" class="bg-blue-600 h-2 rounded-full" style="width: 10%"></div>
+                    </div>
+                </div>
+
+                <!-- Current Question -->
+                <div id="question-container" class="mb-6">
+                    <!-- Question content will be inserted here -->
+                </div>
+
+                <!-- Navigation Buttons -->
+                <div class="flex justify-between">
+                    <button id="prev-btn" class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600 disabled:opacity-50" disabled>
+                        Previous
+                    </button>
+                    <div class="space-x-2">
+                        <button id="save-btn" class="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600">
+                            Save Progress
+                        </button>
+                        <button id="next-btn" class="px-4 py-2 bg-green-500 text-white rounded hover:bg-green-600">
+                            Next
+                        </button>
+                        <button id="submit-btn" class="hidden px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600">
+                            Submit Test
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Test Complete -->
+            <div id="test-complete" class="hidden text-center py-8">
+                <div class="text-green-600 text-xl font-semibold mb-4">Test Submitted Successfully!</div>
+                <p class="text-gray-600 mb-4">Your answers have been saved. Results will be available once graded.</p>
+                <a href="student.html" class="bg-blue-500 text-white px-6 py-2 rounded hover:bg-blue-600">
+                    Back to Student Dashboard
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { dataStore } from './js/services/DataStore.js';
+        import { testRepository, testResultRepository } from './js/services/repositories.js';
+        import { DOM } from './js/utils/helpers.js';
+
+        class TestTakingController {
+            constructor() {
+                this.testId = new URLSearchParams(window.location.search).get('testId');
+                this.studentName = dataStore.getSetting('studentName');
+                this.test = null;
+                this.currentQuestionIndex = 0;
+                this.answers = {};
+                this.startTime = new Date();
+                this.timeLimit = null;
+                this.timer = null;
+                
+                this.init();
+            }
+
+            initDrawingCanvas(questionId) {
+                const canvas = document.getElementById('drawing-canvas');
+                const ctx = canvas.getContext('2d');
+                
+                let isDrawing = false;
+                let currentColor = '#000000';
+                let currentSize = 3;
+                let paths = []; // Store drawing paths as JSON
+                
+                // Store canvas reference
+                this.currentCanvas = canvas;
+                this.currentQuestionId = questionId;
+                
+                // Load existing drawing if any
+                if (this.answers[questionId]) {
+                    try {
+                        const data = JSON.parse(this.answers[questionId]);
+                        paths = data.paths || [];
+                        this.redrawCanvas(ctx, paths);
+                    } catch (e) {
+                        console.log('No previous drawing data');
+                    }
+                }
+                
+                // Drawing functions
+                const startDrawing = (e) => {
+                    isDrawing = true;
+                    const rect = canvas.getBoundingClientRect();
+                    const x = (e.clientX || e.touches[0].clientX) - rect.left;
+                    const y = (e.clientY || e.touches[0].clientY) - rect.top;
+                    
+                    // Start new path
+                    paths.push({
+                        color: currentColor,
+                        size: currentSize,
+                        points: [{x, y}]
+                    });
+                };
+                
+                const draw = (e) => {
+                    if (!isDrawing) return;
+                    
+                    const rect = canvas.getBoundingClientRect();
+                    const x = (e.clientX || e.touches[0].clientX) - rect.left;
+                    const y = (e.clientY || e.touches[0].clientY) - rect.top;
+                    
+                    // Add point to current path
+                    const currentPath = paths[paths.length - 1];
+                    currentPath.points.push({x, y});
+                    
+                    // Redraw entire canvas
+                    this.redrawCanvas(ctx, paths);
+                };
+                
+                const stopDrawing = () => {
+                    if (isDrawing) {
+                        isDrawing = false;
+                        // Save paths as JSON
+                        this.answers[questionId] = JSON.stringify({paths});
+                    }
+                };
+                
+                // Mouse events
+                canvas.addEventListener('mousedown', startDrawing);
+                canvas.addEventListener('mousemove', draw);
+                canvas.addEventListener('mouseup', stopDrawing);
+                canvas.addEventListener('mouseout', stopDrawing);
+                
+                // Touch events
+                canvas.addEventListener('touchstart', (e) => {
+                    e.preventDefault();
+                    startDrawing(e);
+                });
+                canvas.addEventListener('touchmove', (e) => {
+                    e.preventDefault();
+                    draw(e);
+                });
+                canvas.addEventListener('touchend', (e) => {
+                    e.preventDefault();
+                    stopDrawing();
+                });
+                
+                // Tool event listeners
+                document.querySelectorAll('.drawing-tool').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const tool = e.target.dataset.tool;
+                        
+                        if (tool === 'clear') {
+                            paths = [];
+                            ctx.clearRect(0, 0, canvas.width, canvas.height);
+                            this.answers[questionId] = JSON.stringify({paths});
+                        }
+                    });
+                });
+                
+                // Color and size controls
+                document.getElementById('drawing-color').addEventListener('change', (e) => {
+                    currentColor = e.target.value;
+                });
+                
+                document.getElementById('drawing-size').addEventListener('input', (e) => {
+                    currentSize = parseInt(e.target.value);
+                });
+            }
+            
+            redrawCanvas(ctx, paths) {
+                ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+                
+                paths.forEach(path => {
+                    if (path.points.length < 2) return;
+                    
+                    ctx.strokeStyle = path.color;
+                    ctx.lineWidth = path.size;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+                    
+                    ctx.beginPath();
+                    ctx.moveTo(path.points[0].x, path.points[0].y);
+                    
+                    for (let i = 1; i < path.points.length; i++) {
+                        ctx.lineTo(path.points[i].x, path.points[i].y);
+                    }
+                    
+                    ctx.stroke();
+                });
+            }
+            
+            saveCurrentDrawing() {
+                // Already saved in real-time, no need to do anything
+            }
+            
+            async getDrawingImage(questionId) {
+                if (this.currentCanvas) {
+                    // Export as base64 image for storage
+                    return this.currentCanvas.toDataURL('image/png');
+                }
+                return null;
+            }
+
+            async init() {
+                console.log('TestTakingController init - testId:', this.testId, 'studentName:', this.studentName);
+                
+                if (!this.testId) {
+                    alert('No test ID provided');
+                    window.location.href = 'student.html';
+                    return;
+                }
+                
+                if (!this.studentName) {
+                    alert('Please enter your name first in the student dashboard');
+                    window.location.href = 'student.html';
+                    return;
+                }
+
+                DOM.$('student-name').textContent = this.studentName;
+                await this.loadTest();
+                this.setupEventListeners();
+                this.startTimer();
+                this.renderCurrentQuestion();
+            }
+
+            async loadTest() {
+                try {
+                    console.log('Loading test with ID:', this.testId);
+                    this.test = await testRepository.getById(this.testId);
+                    console.log('Loaded test:', this.test);
+                    
+                    if (!this.test) {
+                        throw new Error('Test not found');
+                    }
+
+                    DOM.$('test-info').textContent = `${this.test.name} - ${this.test.questions.length} questions`;
+                    this.timeLimit = this.test.time_limit;
+                    
+                    DOM.$('loading').classList.add('hidden');
+                    DOM.$('test-content').classList.remove('hidden');
+                } catch (error) {
+                    console.error('Failed to load test:', error);
+                    alert('Failed to load test: ' + error.message);
+                    window.location.href = 'student.html';
+                }
+            }
+
+            setupEventListeners() {
+                DOM.$('prev-btn').addEventListener('click', () => this.previousQuestion());
+                DOM.$('next-btn').addEventListener('click', () => this.nextQuestion());
+                DOM.$('save-btn').addEventListener('click', () => this.saveProgress());
+                DOM.$('submit-btn').addEventListener('click', () => this.submitTest());
+            }
+
+            startTimer() {
+                if (!this.timeLimit) return;
+
+                const updateTimer = () => {
+                    const elapsed = Math.floor((new Date() - this.startTime) / 1000);
+                    const remaining = (this.timeLimit * 60) - elapsed;
+
+                    if (remaining <= 0) {
+                        this.submitTest();
+                        return;
+                    }
+
+                    const minutes = Math.floor(remaining / 60);
+                    const seconds = remaining % 60;
+                    DOM.$('timer').textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+                };
+
+                updateTimer();
+                this.timer = setInterval(updateTimer, 1000);
+            }
+
+            renderCurrentQuestion() {
+                const question = this.test.questions[this.currentQuestionIndex];
+                const container = DOM.$('question-container');
+                
+                let answerHtml = '';
+                
+                // Generate answer input based on question type
+                switch (question.type) {
+                    case 'multiple_choice':
+                        answerHtml = question.question_data.options.map((option, index) => `
+                            <label class="flex items-center p-3 border rounded-lg hover:bg-gray-50 cursor-pointer">
+                                <input type="radio" name="answer" value="${index}" 
+                                       class="mr-3" ${this.answers[question.id] == index ? 'checked' : ''}>
+                                <span>${option}</span>
+                            </label>
+                        `).join('');
+                        break;
+                        
+                    case 'true_false':
+                        answerHtml = `
+                            <label class="flex items-center p-3 border rounded-lg hover:bg-gray-50 cursor-pointer">
+                                <input type="radio" name="answer" value="true" 
+                                       class="mr-3" ${this.answers[question.id] === true ? 'checked' : ''}>
+                                <span>True</span>
+                            </label>
+                            <label class="flex items-center p-3 border rounded-lg hover:bg-gray-50 cursor-pointer">
+                                <input type="radio" name="answer" value="false" 
+                                       class="mr-3" ${this.answers[question.id] === false ? 'checked' : ''}>
+                                <span>False</span>
+                            </label>
+                        `;
+                        break;
+                        
+                    case 'short_answer':
+                        answerHtml = `
+                            <input type="text" name="answer" 
+                                   class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500" 
+                                   placeholder="Enter your answer"
+                                   value="${this.answers[question.id] || ''}">
+                        `;
+                        break;
+                        
+                    case 'essay':
+                        const wordLimit = question.question_data.word_limit;
+                        answerHtml = `
+                            <textarea name="answer" rows="6"
+                                      class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500" 
+                                      placeholder="Enter your essay answer">${this.answers[question.id] || ''}</textarea>
+                            ${wordLimit ? `<div class="text-sm text-gray-500 mt-1">Word limit: ${wordLimit}</div>` : ''}
+                        `;
+                        break;
+                        
+                    case 'drawing':
+                        answerHtml = `
+                            <div class="drawing-area">
+                                <div class="flex flex-wrap gap-2 mb-3 p-2 bg-gray-50 rounded">
+                                    <button type="button" class="drawing-tool px-3 py-1 bg-blue-500 text-white rounded text-sm" data-tool="pen">Pen</button>
+                                    <button type="button" class="drawing-tool px-3 py-1 bg-gray-300 rounded text-sm" data-tool="clear">Clear</button>
+                                    <div class="flex items-center gap-1">
+                                        <label class="text-sm">Color:</label>
+                                        <input type="color" id="drawing-color" value="#000000" class="w-8 h-8 border rounded">
+                                    </div>
+                                    <div class="flex items-center gap-1">
+                                        <label class="text-sm">Size:</label>
+                                        <input type="range" id="drawing-size" min="2" max="20" value="3" class="w-16">
+                                    </div>
+                                </div>
+                                <canvas id="drawing-canvas" class="border border-gray-300 rounded bg-white cursor-crosshair" width="600" height="400"></canvas>
+                            </div>
+                        `;
+                        break;
+                }
+                
+                container.innerHTML = `
+                    <div class="mb-4">
+                        <h3 class="text-lg font-semibold text-gray-800 mb-2">
+                            Question ${this.currentQuestionIndex + 1}
+                        </h3>
+                        <p class="text-gray-700 mb-4 math-content">${question.question_text}</p>
+                        
+                        <div class="space-y-2">
+                            ${answerHtml}
+                        </div>
+                    </div>
+                `;
+
+                // Render math equations
+                if (window.renderMath) {
+                    setTimeout(() => window.renderMath(), 100);
+                }
+
+                // Update progress
+                const progress = ((this.currentQuestionIndex + 1) / this.test.questions.length) * 100;
+                DOM.$('progress-bar').style.width = `${progress}%`;
+                DOM.$('progress-text').textContent = `Question ${this.currentQuestionIndex + 1} of ${this.test.questions.length}`;
+
+                // Update navigation buttons
+                DOM.$('prev-btn').disabled = this.currentQuestionIndex === 0;
+                
+                if (this.currentQuestionIndex === this.test.questions.length - 1) {
+                    DOM.$('next-btn').classList.add('hidden');
+                    DOM.$('submit-btn').classList.remove('hidden');
+                } else {
+                    DOM.$('next-btn').classList.remove('hidden');
+                    DOM.$('submit-btn').classList.add('hidden');
+                }
+
+                // Add event listeners for answer selection
+                if (question.type === 'multiple_choice' || question.type === 'true_false') {
+                    container.querySelectorAll('input[name="answer"]').forEach(input => {
+                        input.addEventListener('change', (e) => {
+                            let value = e.target.value;
+                            if (question.type === 'true_false') {
+                                value = value === 'true';
+                            } else {
+                                value = parseInt(value);
+                            }
+                            this.answers[question.id] = value;
+                        });
+                    });
+                } else if (question.type === 'short_answer' || question.type === 'essay') {
+                    const input = container.querySelector('input[name="answer"], textarea[name="answer"]');
+                    input.addEventListener('input', (e) => {
+                        this.answers[question.id] = e.target.value;
+                    });
+                } else if (question.type === 'drawing') {
+                    this.initDrawingCanvas(question.id);
+                }
+            }
+
+            previousQuestion() {
+                this.saveCurrentDrawing(); // Save current drawing before moving
+                if (this.currentQuestionIndex > 0) {
+                    this.currentQuestionIndex--;
+                    this.renderCurrentQuestion();
+                }
+            }
+
+            nextQuestion() {
+                this.saveCurrentDrawing(); // Save current drawing before moving
+                if (this.currentQuestionIndex < this.test.questions.length - 1) {
+                    this.currentQuestionIndex++;
+                    this.renderCurrentQuestion();
+                }
+            }
+
+            saveProgress() {
+                // Save current answers to localStorage
+                localStorage.setItem(`test_progress_${this.testId}`, JSON.stringify({
+                    answers: this.answers,
+                    currentQuestion: this.currentQuestionIndex,
+                    startTime: this.startTime
+                }));
+                
+                this.showNotification('Progress saved', 'success');
+            }
+
+            async submitTest() {
+                this.saveCurrentDrawing(); // Save current drawing before submitting
+                
+                if (this.timer) {
+                    clearInterval(this.timer);
+                }
+
+                const endTime = new Date();
+                const duration = Math.floor((endTime - this.startTime) / 1000);
+
+                try {
+                    const result = {
+                        test_id: this.testId,
+                        student_name: this.studentName,
+                        answers: this.answers,
+                        started_at: this.startTime.toISOString(),
+                        completed_at: endTime.toISOString(),
+                        duration_seconds: duration,
+                        status: 'submitted'
+                    };
+
+                    await testResultRepository.create(result);
+                    
+                    // Clear saved progress
+                    localStorage.removeItem(`test_progress_${this.testId}`);
+                    
+                    DOM.$('test-content').classList.add('hidden');
+                    DOM.$('test-complete').classList.remove('hidden');
+                } catch (error) {
+                    alert('Failed to submit test: ' + error.message);
+                }
+            }
+
+            showNotification(message, type = 'info') {
+                const notification = document.createElement('div');
+                notification.className = `fixed top-4 right-4 z-50 p-4 rounded-lg shadow-lg max-w-sm ${
+                    type === 'error' ? 'bg-red-500 text-white' : 
+                    type === 'success' ? 'bg-green-500 text-white' : 
+                    'bg-blue-500 text-white'
+                }`;
+                notification.textContent = message;
+
+                document.body.appendChild(notification);
+
+                setTimeout(() => {
+                    if (notification.parentNode) {
+                        notification.parentNode.removeChild(notification);
+                    }
+                }, 3000);
+            }
+        }
+
+        // Initialize when DOM is loaded
+        document.addEventListener('DOMContentLoaded', () => {
+            new TestTakingController();
+            
+            // Initialize KaTeX auto-rendering
+            if (window.renderMathInElement) {
+                const renderMath = () => {
+                    renderMathInElement(document.body, {
+                        delimiters: [
+                            {left: '$$', right: '$$', display: true},
+                            {left: '$', right: '$', display: false},
+                            {left: '\\[', right: '\\]', display: true},
+                            {left: '\\(', right: '\\)', display: false}
+                        ]
+                    });
+                };
+                
+                // Initial render
+                renderMath();
+                
+                // Make available globally for re-rendering
+                window.renderMath = renderMath;
+            }
+        });
+    </script>
+</body>
+</html>
